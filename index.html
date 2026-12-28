@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="es-EC" data-modo="web">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="same-origin">
+<title>Calculadora de Impuesto a la Renta</title>
+<meta name="description" content="Estime el impuesto a la renta de una persona natural en Ecuador y explíquelo paso a paso.">
+<meta name="robots" content="noindex">
+<meta name="format-detection" content="telephone=no, date=no, address=no, email=no">
+<meta name="theme-color" content="#FFFFFF">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Renta">
+<link rel="icon" href="iconos/icono-192.png">
+<link rel="apple-touch-icon" href="iconos/icono-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="estilo.css?v=2.0">
+</head>
+<body>
+<header class="arriba">
+  <h1><span class="largo">Calculadora de </span>Impuesto a la Renta</h1>
+  <label class="anio solo-form">Año <select id="anio"></select></label>
+  <span class="esp angosto"></span>
+  <button class="btn chico b-menu solo-form" data-ac="menu" aria-expanded="false" aria-controls="acciones">Menú</button>
+  <div class="acciones solo-form" id="acciones">
+    <button class="btn chico" data-ac="tablas">Actualizar tablas</button>
+    <span class="esp"></span>
+    <button class="btn chico" data-ac="ejemplo">Ver ejemplo</button>
+    <button class="btn chico" data-ac="guardadas">Consultas guardadas</button>
+    <button class="btn chico" data-ac="nueva">Nueva consulta</button>
+  </div>
+  <span class="esp ancho solo-inf"></span>
+  <button class="btn solo-inf" data-ac="volver">← Volver a los datos</button>
+  <button class="btn solo-inf solo-ancho" data-ac="resumen"><span class="de-pc">Copiar para WhatsApp</span><span class="de-web">Enviar resumen</span></button>
+  <button class="btn solo-inf solo-ancho" data-ac="pdf"><span class="de-pc">Guardar PDF</span><span class="de-web">Enviar o imprimir PDF</span></button>
+  <button class="btn pri solo-inf solo-ancho de-pc" data-ac="imprimir">Imprimir</button>
+</header>
+<main class="cuerpo"><div><div id="avisos"></div><div id="form"></div></div><aside class="lado" id="lado"></aside></main>
+<article id="informe"></article>
+<div class="abajo solo-form" id="abajo"><div id="abajoRes" role="status"></div><button class="btn pri" data-ac="informe" id="abajoVer">Ver informe</button></div>
+<div class="abajo solo-inf"><button class="btn" data-ac="resumen"><span class="de-pc">Copiar resumen</span><span class="de-web">Enviar resumen</span></button><button class="btn pri" data-ac="pdf"><span class="de-pc">Guardar PDF</span><span class="de-web">Enviar o imprimir PDF</span></button></div>
+<div class="velo" id="velo"><div class="modal" id="modal" role="dialog" aria-modal="true" tabindex="-1"></div></div>
+<div class="toast" id="toast" role="status"></div>
+<noscript>Para usar la calculadora, active JavaScript en su navegador.</noscript>
+<script src="calculo.js?v=2.0"></script>
+<script src="informe.js?v=2.0"></script>
+<script src="pantalla.js?v=2.0"></script>
+</body>
+</html>

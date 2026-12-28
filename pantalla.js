@@ -3,7 +3,7 @@
    (data-modo="web") todo queda en el propio aparato y no se envía a ninguna parte. */
 "use strict";
 const $ = id => document.getElementById(id), PC = document.documentElement.dataset.modo === "pc";
-const {usd, pct, r2} = Calculo, {us, esc} = Informe;
+const {usd, pct, r2, baja} = Calculo, {us, esc} = Informe;
 const AYUDA_GASTO = {vivienda:"Arriendo o intereses de la hipoteca, luz, agua, predio", salud:"Médicos, medicinas, seguro, veterinario", educacion:"Pensiones, útiles, cursos, libros",
   alimentacion:"Supermercado, restaurantes, pensión alimenticia", vestimenta:"Ropa y calzado", turismo:"Hoteles y paquetes registrados"};
 const MES = Calculo.MESES.map(m => m[0].toUpperCase() + m.slice(1));
@@ -12,7 +12,7 @@ const COLS = {e:[["sueldo", "Sueldo"], ["extras", "Extras y bonos"], ["utilidade
 const EN_REJILLA = /^(sueldo|extras|utilidades|e_retenido|g_)/;          // se llenan en cuadrícula, siempre mes por mes
 const MODOS = [["total", "Un solo total"], ["meses", "Mes a mes"], ["igual", "Igual cada mes"]];
 const SRI_RUC = "https://srienlinea.sri.gob.ec/sri-en-linea/SriRucWeb/ConsultaRuc/Consultas/consultaRuc";
-let D = Calculo.vacia(2026), R = null, ID = null, OFICIAL = {}, INI = {preparado:"CONFIPRES.EC", guardado:{}}, buscando = false, msgRuc = "", sucio = false, forzarPreg = false, alSeguir = null, ultimoPDF = null;
+let D = Calculo.vacia(2026), R = null, ID = null, OFICIAL = {}, INI = {preparado:"CONFIPRES.EC", guardado:{}}, buscando = false, msgRuc = "", sucio = false, forzarPreg = false, alSeguir = null, ultimoPDF = null, topado = "", recortado = false;
 
 // ---------------------------------------------------------------- dónde se guarda
 async function api(url, json){
@@ -61,7 +61,8 @@ const temporal = PC ? sessionStorage : localStorage;
 function borrador(){ try { temporal.setItem("cr_borrador", JSON.stringify({D, ID, sucio, hora:Date.now()})); } catch(e){} }
 
 // ---------------------------------------------------------------- mensajes y ventanas
-function toast(t, ms = 3600){ const x = $("toast"); x.textContent = t; x.classList.add("on"); clearTimeout(x._t); x._t = setTimeout(() => x.classList.remove("on"), ms); }
+function toast(t, ms = 3600){ const x = $("toast"); const v = window.visualViewport, tapa = v ? innerHeight - v.offsetTop - v.height : 0;      // lo que tapa el teclado del teléfono
+  x.style.bottom = tapa > 80 ? tapa + 16 + "px" : ""; x.textContent = t; x.classList.add("on"); clearTimeout(x._t); x._t = setTimeout(() => x.classList.remove("on"), ms); }
 function modal(html){ $("modal").innerHTML = html; $("velo").classList.add("on"); $("modal").scrollTop = 0; $("modal").focus({preventScroll:true}); }
 function cerrar(){ $("velo").classList.remove("on"); }
 function menu(si){ $("acciones").classList.toggle("on", si); document.querySelector(".b-menu").setAttribute("aria-expanded", si); }
@@ -81,7 +82,7 @@ function leerMonto(s){   // 2,500.50 · 2.500,50 · 2500 · 2,500: tres cifras d
   return +(s.slice(0, i).replace(/[.,]/g, "") + "." + dec);
 }
 const fmt = (n, d = 2) => (Number(n) || 0).toLocaleString("en-US", {minimumFractionDigits:d, maximumFractionDigits:d});
-const verMonto = v => v === "" || v == null || isNaN(v) ? "" : fmt(v, Number.isInteger(+v) ? 0 : 2);
+const verMonto = v => v === "" || v == null || isNaN(v) ? "" : fmt(baja(v), Number.isInteger(baja(v)) ? 0 : 2);      // al centavo, sin subir
 const esSociedad = () => !!D.contribuyente.tipo && !/NATURAL/i.test(D.contribuyente.tipo);
 const val = k => k.split(".").reduce((o, p) => (o || {})[p], D);
 function poner(k, v){ const p = k.split("."), u = p.pop(); let o = D; p.forEach(x => o = o[x] = o[x] || {}); o[u] = v; }
@@ -107,12 +108,12 @@ function apartado(k, t, a = ""){
     <div class="pregs" data-claves="${k}" data-sola="1"></div>${modo === "meses" ? AYUDA_MESES : ""}</div>`;
 }
 
-const lleno = k => Calculo.concepto(D, k, +D.anio, undefined, EN_REJILLA.test(k) ? "meses" : "");
+const lleno = k => (R && k.startsWith("g_") && R.meses.find(x => x.clave === k)) || Calculo.concepto(D, k, +D.anio, undefined, EN_REJILLA.test(k) ? "meses" : "");
 function pregunta(m, sola){
   const op = (v, t) => `<label class="op"><input type="radio" name="pr_${m.clave}" data-pr="${m.clave}" value="${v}" ${m.respuesta === v ? "checked" : ""}><span>${t}</span></label>`;
   const de = `${m.meses_faltan.includes(" a ") ? "de" : "en"} ${esc(m.meses_faltan)}?`;
   return `<div class="preg ${m.respuesta ? "" : "falta"}" data-q="${m.clave}"><div>${sola ? "¿Se proyecta " + de : `<b>${esc(m.texto)}</b>: ¿se proyecta ${de}`}</div><div class="ops">${op("si", "Sí, proyectar")}${op("no", "No")}</div>
-    ${m.respuesta === "si" && m.modo === "meses" ? `<label class="pv">$ <input type="text" inputmode="decimal" autocomplete="off" data-m="1" data-pv="${m.clave}" value="${verMonto(m.valor)}"> cada mes <span class="muted">${m.valor === m.sugerido ? "(" + esc(m.origen) + ")" : ""}</span></label>` : ""}
+    ${m.respuesta === "si" && m.modo === "meses" && !(m.topado && !m.valor) ? `<label class="pv">$ <input type="text" inputmode="decimal" autocomplete="off" data-m="1" data-pv="${m.clave}" value="${verMonto(m.valor)}"> cada mes <span class="muted">${m.topado ? "(lo que cabe en el máximo)" : m.valor === m.sugerido ? "(" + esc(m.origen) + ")" : ""}</span></label>` : ""}
     <div class="cuenta">${esc(m.cuenta)}</div></div>`;
 }
 function pintarMeses(){
@@ -132,17 +133,43 @@ function faltaResponder(){
   const x = document.querySelector(".preg.falta"); if (x) x.scrollIntoView({block:"center"});
   return true;
 }
+// ---------------------------------------------------------------- gastos personales: nunca pasan del máximo del año
+// cuánto cabe en un casillero, con lo que ya tienen los demás
+function cupo({mes, pv, k, i}){
+  const q = (/^(?:g_|gastos_personales\.)(\w+)$/.exec(mes || pv || k || "") || [])[1], x = q && R.gastos_personales.detalle.find(y => y.clave === q);
+  if (!x) return Infinity;
+  return mes ? x.maximo - x.real + (+x.celdas[i] || 0) : pv ? (x.maximo - x.real) / x.faltan : x.maximo / (D.gastos_periodo === "mes" ? 12 : 1);
+}
+// si el máximo bajó (menos cargas, otro año) se ve lo que cabe, pero se recuerda lo escrito; al tocar un gasto, lo que se ve es lo que queda
+const fijarGastos = () => R.gastos_personales.detalle.forEach(x => { if (x.celdas) D.meses["g_" + x.clave] = [...x.celdas]; else D.gastos_personales[x.clave] = x.puesto || ""; });
+function limitar(t){       // lo escrito en un casillero, o lo que cabe si se pasa
+  const v = leerMonto(t.value), max = cupo(t.dataset); if (max === Infinity) return v;
+  if (R.gastos_personales.quitado) fijarGastos();
+  if (!(v > max + 1e-9)) return v;
+  const queda = baja(max) || ""; t.value = verMonto(queda); topado = (t.dataset.mes || t.dataset.pv || t.dataset.k).replace(/^(g_|gastos_personales\.)/, "");
+  toast(queda ? `No se puede pasar del máximo del año: aquí caben ${usd(queda)}${t.dataset.pv || (t.dataset.k && D.gastos_periodo === "mes") ? " al mes" : ""}` : "Ya llegó al máximo del año. Para poner aquí, baje otro rubro", 5000);
+  return queda;
+}
+function pasarGastos(a){   // de valores al mes a valores del año, o al revés, el gasto sigue siendo el mismo
+  const de = D.gastos_periodo === "meses" ? D.gastos_en || a : D.gastos_periodo; D.gastos_en = de; if (a === "meses" || a === de) return;
+  Calculo.calcular({...D, gastos_periodo:de}).gastos_personales.detalle.forEach(x => D.gastos_personales[x.clave] = !x.valor ? "" : a === "anio" ? x.valor : x.valor / 12);
+}
+function pintarGastos(){   // los casilleros muestran solo lo que cabe
+  const g = R.gastos_personales; if (!g.quitado && !recortado) return;
+  recortado = g.quitado > 0; const pon = (sel, v) => { const t = $("form").querySelector(sel); if (t && baja(leerMonto(t.value)) !== baja(v)) t.value = verMonto(v); };
+  g.detalle.forEach(x => x.celdas ? x.celdas.forEach((v, i) => pon(`[data-mes="g_${x.clave}"][data-i="${i}"]`, v)) : pon(`[data-k="gastos_personales.${x.clave}"]`, x.puesto));
+}
 // el máximo de cada rubro: lo que queda del tope único después de los demás
 function pintarTope(){
   if (!R || !$("topeGP")) return;
-  const g = R.gastos_personales, alMes = D.gastos_periodo === "mes", t = alMes ? " al mes" : " en el año", parte12 = v => Math.floor(v / 12 * 100 + 1e-6) / 100, parte = v => alMes ? parte12(v) : v, sobra = r2(g.total - g.tope);
+  const g = R.gastos_personales, alMes = D.gastos_periodo === "mes", t = alMes ? " al mes" : " en el año", parte = v => alMes ? baja(v / 12) : v;
   g.detalle.forEach(x => document.querySelectorAll(`[data-max="${x.clave}"]`).forEach(e => {
-    const pasa = r2(x.valor - x.maximo); e.classList.toggle("pasa", pasa > 0);
-    e.textContent = e.tagName === "B" ? usd(x.maximo) : !x.maximo ? (x.valor ? "No cuenta: los otros rubros ya llenan el máximo" : "Ya no cabe más: los otros rubros llenan el máximo")
-      : `Máximo aquí: ${usd(parte(x.maximo))}${t}${pasa > 0 ? `. Se pasa por ${usd(alMes ? pasa / 12 : pasa)}` : ""}`;
+    e.classList.toggle("pasa", x.clave === topado);
+    e.textContent = e.tagName === "B" ? usd(x.maximo) : parte(x.maximo) ? `${x.clave === topado ? "No se puede pasar de" : "Máximo aquí:"} ${usd(parte(x.maximo))}${t}` : "Ya no cabe más: los otros rubros llenan el máximo";
   }));
-  $("topeGP").innerHTML = `<p><b>Máximo entre todos: ${usd(g.tope)} en el año</b>, unos ${usd(parte12(g.tope))} al mes <span class="muted">(${fmt(g.canastas, 0)} canastas de ${usd(R.parametros.canasta)}, con ${R.cargas ? R.cargas + (R.cargas === 1 ? " carga" : " cargas") : "ninguna carga"}${g.especial ? " y su condición especial" : ""})</span></p><div class="uso ${sobra > 0 ? "lleno" : ""}"><i style="width:${Math.min(g.total / g.tope * 100, 100)}%"></i></div>
-    <p>Lleva <b>${usd(g.total)}</b> en el año. ${sobra > 0 ? `Lo que se pasa, ${usd(sobra)}, ya no baja el impuesto.` : `Todavía caben <b>${usd(g.tope - g.total)}</b>.`}</p>
+  $("topeGP").innerHTML = `<p><b>Máximo entre todos: ${usd(g.tope)} en el año</b>, unos ${usd(baja(g.tope / 12))} al mes <span class="muted">(${fmt(g.canastas, 0)} canastas de ${usd(R.parametros.canasta)}, con ${R.cargas ? R.cargas + (R.cargas === 1 ? " carga" : " cargas") : "ninguna carga"}${g.especial ? " y su condición especial" : ""})</span></p><div class="uso ${g.lleno ? "lleno" : ""}"><i style="width:${Math.min(g.total / g.tope * 100, 100)}%"></i></div>
+    <p>Lleva <b>${usd(g.total)}</b> en el año. ${g.lleno ? "<b>Llegó al máximo</b>: ya no se puede poner más." : `Todavía caben <b>${usd(g.tope - g.total)}</b>.`}</p>
+    ${g.quitado ? `<div class="aviso a">Lo que había puesto pasa de este máximo: se quitaron ${usd(g.quitado)}, empezando por los últimos rubros.</div>` : ""}
     <p class="muted">La ley no pone un máximo por rubro, sino uno solo para todos juntos: el de cada rubro baja conforme se llenan los demás. Los valores van sin IVA.</p>`;
 }
 
@@ -214,13 +241,14 @@ function cambio(t){
   const {mes, pr, pv, k} = t.dataset, m = k && /^conceptos\.(\w+)\.(acumulado|hasta)$/.exec(k);
   if (t.id === "prep"){ INI.preparado = t.value; clearTimeout(t._t); t._t = setTimeout(() => ALMACEN.preparado(t.value).catch(() => {}), 700); return pintarInforme(); }
   if (!mes && !pr && !pv && !k) return;
-  sucio = true;
-  if (mes) mesesDe(mes)[+t.dataset.i] = leerMonto(t.value);
+  sucio = true; topado = "";
+  if (mes){ const v = limitar(t); mesesDe(mes)[+t.dataset.i] = v; }
   else if (pr){ D.proyecta[pr] = t.value; forzarPreg = true; }
-  else if (pv) D.proyecta_valor[pv] = leerMonto(t.value);
+  else if (pv) D.proyecta_valor[pv] = limitar(t);
   else if (k === "contribuyente.ruc"){ t.value = t.value.replace(/\D/g, ""); return rucCambio(t.value); }
   else {
-    poner(k, t.type === "checkbox" ? t.checked : t.dataset.m ? leerMonto(t.value) : t.value);
+    if (k === "gastos_periodo") pasarGastos(t.value);
+    poner(k, t.type === "checkbox" ? t.checked : t.dataset.m ? limitar(t) : t.value);
     if (m){ const c = D.conceptos[m[1]]; if (m[2] === "hasta"){ c.hasta = +t.value; c.solo = false; forzarPreg = true; } else if (!c.hasta){ c.hasta = Calculo.hastaPorDefecto(+D.anio); c.solo = true; } }
     if (t.dataset.r && !(m && m[2] === "hasta")) pintarForm();
   }
@@ -240,7 +268,14 @@ $("form").addEventListener("paste", e => {   // columnas copiadas de Excel, desd
   e.preventDefault(); sucio = true;
   const r = t.closest(".rej"), cols = r ? COLS[q.startsWith("g_") ? "g" : "e"].map(x => x[0]) : [q], c0 = cols.indexOf(q), i0 = +t.dataset.i;
   let f = txt.split("\n").map(x => x.split("\t")); if (f.length === 1 && f[0].length > cols.length - c0) f = f[0].map(v => [v]);
-  f.forEach((x, i) => x.forEach((v, j) => { if (cols[c0 + j] && i0 + i < 12) mesesDe(cols[c0 + j])[i0 + i] = leerMonto(v); }));
+  const pega = []; f.forEach((x, i) => x.forEach((v, j) => { if (cols[c0 + j] && i0 + i < 12) pega.push([cols[c0 + j], i0 + i, leerMonto(v)]); }));
+  if (q.startsWith("g_")){                      // se pega hasta donde alcance el máximo del año, sin quitar lo que ya estaba
+    if (R.gastos_personales.quitado) fijarGastos();
+    pega.forEach(([c, i]) => mesesDe(c)[i] = ""); let corto = false;
+    for (const x of pega) if (x[2]){ R = Calculo.calcular(D); const max = cupo({mes:x[0], i:x[1]}); if (x[2] > max + 1e-9){ x[2] = baja(max) || ""; corto = true; } mesesDe(x[0])[x[1]] = x[2]; }
+    if (corto) toast("Se pegó solo hasta llegar al máximo del año", 6000);
+  }
+  pega.forEach(([c, i, v]) => mesesDe(c)[i] = v);
   pintarForm(); recalcular();
 });
 $("form").addEventListener("focusin", e => { const t = e.target; if (t.dataset.m) setTimeout(() => { if (document.activeElement === t) t.setSelectionRange(0, t.value.length); }, 0); });
@@ -278,7 +313,7 @@ async function buscarRuc(v){
 // ---------------------------------------------------------------- resultado
 let tInf = 0;
 function recalcular(){
-  D.anio = +D.anio; R = Calculo.calcular(D); pintarLado(); pintarTope(); pintarMeses(); borrador();
+  D.anio = +D.anio; R = Calculo.calcular(D); pintarLado(); pintarTope(); pintarGastos(); pintarMeses(); borrador();
   clearTimeout(tInf); tInf = setTimeout(pintarInforme, 250);
 }
 function pintarLado(){
@@ -342,7 +377,7 @@ async function abrirGuardadas(){
     <div class="bs"><button class="btn chico" data-ac="borrar" data-id="${x.id}">Borrar</button><button class="btn chico pri" data-ac="abrir" data-id="${x.id}">Abrir</button></div></div>`).join("") || `<p class="muted">Todavía no hay consultas guardadas.</p>`}
     ${PC ? "" : `<p class="peq muted">Están solo en este aparato. No se comparten con los demás.</p>`}<div class="pie"><button class="btn" data-ac="cerrar">Cerrar</button></div>`);
 }
-function poneDatos(d, id, cambiada){ D = {...Calculo.vacia(Calculo.anioBase()), ...Calculo.migrar(d)}; ID = id; msgRuc = ""; nRuc++; buscando = false; sucio = !!cambiada; todo(); }
+function poneDatos(d, id, cambiada){ D = {...Calculo.vacia(Calculo.anioBase()), ...Calculo.migrar(d)}; ID = id; msgRuc = topado = ""; nRuc++; buscando = false; sucio = !!cambiada; todo(); }
 const abrir = b => cuidar(async () => { try { poneDatos(await ALMACEN.leer(+b.dataset.id), +b.dataset.id); cerrar(); scrollTo(0, 0); } catch(e){ toast(e.message, 6000); } });
 async function borrarC(b){
   if (!b.dataset.si){ b.dataset.si = 1; b.textContent = "¿Seguro? Borrar"; return; }

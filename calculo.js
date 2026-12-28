@@ -6,6 +6,7 @@
    - Rebaja por gastos personales: LRTI, artículo agregado después del art. 10, y art. 34 del Reglamento: 18 % del menor
      valor entre los gastos y N canastas de enero (100 con discapacidad o enfermedad catastrófica, rara o huérfana, propia
      o de una carga). El tope es uno solo para todos los rubros juntos; no hay un máximo por rubro (formulario SRI-GP 2026).
+     Aquí no se puede escribir más que ese tope: lo que lo supera ya no baja el impuesto.
    - Exoneraciones de adulto mayor y discapacidad: LRTI art. 9, num. 12 (no se suman: la más beneficiosa).
    - Dividendos: LRTI art. 39.2 (R.O. 112-3S, 28-ago-2025): impuesto único del 12 %, con 3 salarios básicos exentos por
      sociedad y año. Lo distribuido antes de esa fecha en 2025 va a la renta global por el 40 %.
@@ -41,6 +42,7 @@ const usd0 = x => Number.isInteger(r2(x)) ? "$" + N + r2(x).toLocaleString("en-U
 const pct = x => +(+x).toFixed(2) + N + "%";
 const mayus = t => t ? t[0].toUpperCase() + t.slice(1) : t;
 const tramoMeses = (a, b) => a === b ? MESES[a] : `${MESES[a]} a ${MESES[b]}`;
+const baja = x => Math.floor(x * 100 + 1e-6) / 100;           // al centavo, sin pasarse
 const suma = l => l.reduce((a, x) => a + x.valor, 0);
 
 // ---------------------------------------------------------------- tablas y valores del año
@@ -295,14 +297,33 @@ function calcular(datos, hoy = new Date()){
   if (exDisc && exEdad) notas.push("Las exoneraciones por edad y por discapacidad no se suman: se aplicó la que más le conviene.");
   const base = r2(Math.max(neto - exonera, 0)), [causado, fila] = impuesto(base, p.tabla);
 
-  // ---- rebaja por gastos personales: un solo tope para todos los rubros
-  const gd = d.gastos_personales || {}, porMes = d.gastos_periodo === "mes" ? 12 : 1;
-  const detalle = GASTOS.map(([clave, nombre]) => ({clave, nombre, valor:r2(d.gastos_periodo === "meses" ? tomar("g_" + clave, "meses").total : num(gd[clave]) * porMes)}));
-  const gp = r2(suma(detalle)), canastas = especial ? p.catastrofica : p.cargas[Math.min(cargas, 5)], tope = r2(canastas * p.canasta);
-  let libre = tope;                    // el tope se llena en orden; si se pasa, el exceso queda en los últimos rubros
-  for (const x of detalle){ x.cuenta = r2(Math.min(x.valor, libre)); libre = r2(libre - x.cuenta); }
-  for (const x of detalle) x.maximo = r2(x.cuenta + libre);       // hasta cuánto puede llegar ese rubro con lo que ya tienen los demás
-  const posible = r2(Math.min(gp, tope) * p.rebaja_pct / 100), rebaja = r2(Math.min(posible, causado)), impGeneral = r2(causado - rebaja);
+  // ---- rebaja por gastos personales: un solo máximo al año para todos los rubros, y nunca se pasa de él.
+  // Primero ocupa lugar lo escrito, en orden; lo proyectado toma lo que quede.
+  const canastas = especial ? p.catastrofica : p.cargas[Math.min(cargas, 5)], tope = r2(canastas * p.canasta), veces = d.gastos_periodo === "mes" ? 12 : 1;
+  let libre = tope, escrito = 0, corto = false;
+  const cabe = v => { const max = libre / veces, si = v <= max + 1e-9 ? v : baja(max); corto = corto || si < v; escrito += v * veces; libre = r2(libre - si * veces); return si; };
+  const detalle = GASTOS.map(([clave, nombre]) => {
+    const x = {clave, nombre, valor:0}, m = (d.meses || {})["g_" + clave] || {};
+    if (d.gastos_periodo === "meses") x.celdas = Array.from({length:12}, (_, i) => hay(m[i]) ? cabe(num(m[i])) : "");
+    else { x.puesto = cabe(num((d.gastos_personales || {})[clave])); x.valor = r2(x.puesto * veces); }
+    return x;
+  });
+  if (veces > 1 && libre && libre < .12){       // centavos que no alcanzan para 12 meses: van al último rubro y el máximo cuadra con el del SRI
+    const x = detalle.filter(y => y.valor).pop(); if (x){ x.valor = r2(x.valor + libre); libre = 0; }
+  }
+  const quitado = corto ? Math.max(r2(escrito - tope + libre), .01) : 0;        // lo escrito que ya no cabe
+  for (const x of detalle) if (x.celdas){
+    (d.meses = d.meses || {})["g_" + x.clave] = x.celdas; const m = tomar("g_" + x.clave, "meses");
+    if (m.proyectado > libre){
+      m.topado = true; m.valor = baja(libre / m.faltan); m.proyectado = m.valor ? libre : 0; m.total = r2(m.real + m.proyectado);
+      m.explica = `${mayus(m.meses_real)}: ${usd(m.real)}. ` + (m.valor ? `Proyectado de ${m.meses_faltan} hasta el máximo del año: ${usd(m.proyectado)}` : "Ya no cabe proyectar: llegó al máximo del año");
+      m.cuenta = m.valor ? `${usd(m.real)} + ${usd(m.proyectado)} proyectado = ${usd(m.total)}: hasta ahí llega el máximo del año` : `Cuenta ${usd(m.real)}. Ya no cabe proyectar: llegó al máximo del año`;
+    }
+    libre = r2(libre - m.proyectado); x.real = m.real; x.faltan = m.faltan; x.valor = m.total;
+  }
+  for (const x of detalle) x.maximo = r2(x.valor + libre);        // hasta cuánto puede llegar ese rubro con lo que ya tienen los demás
+  const gp = r2(suma(detalle));
+  const posible = r2(gp * p.rebaja_pct / 100), rebaja = r2(Math.min(posible, causado)), impGeneral = r2(causado - rebaja);
 
   // ---- RIMPE (aparte, sin rebajas)
   const [impRimpe, textoRimpe] = rimpe && brutoRimpe ? impuestoRimpe(brutoRimpe) : [0, ""];
@@ -325,7 +346,7 @@ function calcular(datos, hoy = new Date()){
 
   // ---- consejos
   const consejos = [], sinResponder = llenados.filter(x => x.faltan && !x.respuesta).map(x => x.texto);
-  if (impGeneral > 0 && gp < tope){
+  if (impGeneral > 0 && tope - gp >= 1){
     const cabe = Math.min(tope - gp, impGeneral / (p.rebaja_pct / 100));
     consejos.push(`Todavía puede sumar hasta ${usd(cabe)} en gastos personales con factura (a su nombre o de sus cargas). Eso le bajaría el impuesto en ${usd(cabe * p.rebaja_pct / 100)}.`);
   }
@@ -340,7 +361,7 @@ function calcular(datos, hoy = new Date()){
   return {anio, parametros:p, modo, estado_civil:ESTADOS[estado], cargas, regimen:modo !== "empleado" ? regimen : "", regimen_texto:modo !== "empleado" ? REGIMENES[regimen] : "",
     ingresos:redondos(ingresos), total_gravado:r2(gravado), restas:redondos(restas), total_restas:r2(gravado - base), base, causado,
     tramo:{desde:fila.desde, fijo:fila.fijo, pct:fila.pct, excedente:r2(Math.max(base - fila.desde, 0)), variable:r2(Math.max(base - fila.desde, 0) * fila.pct / 100)},
-    gastos_personales:{detalle, total:gp, canastas, tope, usado:r2(Math.min(gp, tope)), posible, especial}, rebaja, impuesto_general:impGeneral,
+    gastos_personales:{detalle, total:gp, canastas, tope, usado:gp, posible, especial, lleno:libre < .12, quitado}, rebaja, impuesto_general:impGeneral,
     rimpe:rimpe ? {ingresos:r2(brutoRimpe), impuesto:impRimpe, explica:textoRimpe} : null,
     dividendos:filasDiv.length ? {filas:filasDiv, total:r2(totalDiv + divAntes), exento:r2(exentoDiv), impuesto:r2(impDiv), retenido:r2(retDiv), franja:r2(franja), pct:DIVIDENDO_PCT} : null,
     impuesto:total, pagos, pagado, saldo, total_ingresos:totalIngresos, de_cada_100:totalIngresos ? r2(total / totalIngresos * 100) : 0,
@@ -359,6 +380,6 @@ function leerIdentificacion(v){        // {tipo, aviso}; el nombre solo lo tiene
 }
 
 return {calcular, migrar, vacia, concepto, parametros, anios, anioBase, usarTablas, leerFilas, valorDeAnio, reglasDeAnio, leerIdentificacion, hastaPorDefecto, fechaDeclaracion, fechaLarga,
-  r2, usd, usd0, pct, hay, GASTOS, REGIMENES, MESES, CONCEPTOS, ANIO_MIN};
+  r2, baja, usd, usd0, pct, hay, GASTOS, REGIMENES, MESES, CONCEPTOS, ANIO_MIN};
 })();
 if (typeof module !== "undefined") module.exports = Calculo;

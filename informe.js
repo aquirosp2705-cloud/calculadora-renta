@@ -48,7 +48,7 @@ function bloques(R, D, preparado, hoy = new Date()){
   if (R.mensual) B.push({t:"p", x:`Si separa ${usd(R.mensual)} cada mes, llega a ${R.mes_declaracion} con el dinero listo.`});
 
   if (R.meses.length) B.push({t:"tabla", titulo:"Lo real y lo proyectado", cols:[["Concepto", "i", .49], ["Real", "d", .17], ["Proyectado", "d", .17], ["Total del año", "d", .17]], filas:R.meses.map(x => ({c:[x.texto, us(x.real), x.proyectado ? us(x.proyectado) : "–", us(x.total)],
-    sub:mayus(x.meses_real) + (!x.faltan ? "" : x.respuesta !== "si" ? "; no se proyecta a los meses que faltan" : x.modo === "total" ? `; proyectado al año: ÷ ${x.hasta} × 12` : `; de ${x.meses_faltan}, ${usd(x.valor)} al mes`)}))});
+    sub:mayus(x.meses_real) + (!x.faltan ? "" : x.respuesta !== "si" ? "; no se proyecta a los meses que faltan" : x.modo === "total" ? `; proyectado al año: ÷ ${x.hasta} × 12` : x.topado && !x.valor ? "; ya no cabe proyectar: llegó al máximo" : `; de ${x.meses_faltan}, ${usd(x.valor)} al mes${x.topado ? ", hasta el máximo" : ""}`)}))});
   if (general && (g.total || R.causado)) B.push({t:"tabla", titulo:"Gastos personales: cuánto puede poner en cada rubro",
     nota:`La ley pone un solo máximo para todos los rubros juntos: ${usd(g.tope)} al año (${entero(g.canastas)} canastas de ${usd(p.canasta)}, con ${cargasTexto(R.cargas)}${g.especial ? " y su condición especial" : ""}).`,
     cols:[["Rubro", "i", .5], ["Lo que lleva", "d", .25], ["Máximo aquí", "d", .25]], filas:[...g.detalle.map(x => ({c:[x.nombre, x.valor ? us(x.valor) : "–", us(x.maximo)]})), {c:["Todos juntos", us(g.total), us(g.tope)], fuerte:true}]});

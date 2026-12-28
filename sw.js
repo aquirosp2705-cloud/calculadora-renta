@@ -1,7 +1,7 @@
 /* Guarda la calculadora en el teléfono o la tableta para que abra también sin internet. No guarda ni envía datos de nadie.
    Al publicar una versión nueva, VERSION cambia aquí y en los «?v=» de index.html: se instala completa y reemplaza a la anterior. */
 "use strict";
-const VERSION = "2.0", CAJA = "renta-" + VERSION, V = "?v=" + VERSION, ESPERA = 3500;
+const VERSION = "2.1", CAJA = "renta-" + VERSION, V = "?v=" + VERSION, ESPERA = 3500;
 const ARCHIVOS = ["./", "estilo.css" + V, "calculo.js" + V, "informe.js" + V, "pantalla.js" + V, "tablas.json", "manifest.webmanifest", "iconos/icono-180.png", "iconos/icono-192.png", "iconos/icono-512.png"];
 const guardado = que => caches.open(CAJA).then(c => c.match(que));
 const deLaRed = url => new Promise((ok, mal) => {        // con la red lenta o sin ella, se usa lo guardado

@@ -173,7 +173,7 @@ function concepto(d, clave, anio, hoy, forzar){
     const primero = conDato[0], propio = (d.proyecta_valor || {})[clave]; ultimo = conDato[conDato.length - 1];
     x.hasta = ultimo + 1; x.real = r2(conDato.reduce((a, i) => a + num(puestos[i]), 0)); x.meses_real = tramoMeses(primero, ultimo);
     const sigue = SIGUE_EL_ULTIMO.includes(clave); promedio = !sigue && !primero && !hay(propio); exacto = sigue ? num(puestos[ultimo]) : x.real / (ultimo - primero + 1);
-    x.sugerido = r2(exacto); x.origen = sigue || ultimo === primero ? `igual que en ${MESES[ultimo]}` : `promedio de ${x.meses_real}`;
+    x.celdas = puestos.map(v => hay(v) ? num(v) : ""); x.sugerido = r2(exacto); x.origen = sigue || ultimo === primero ? `igual que en ${MESES[ultimo]}` : `promedio de ${x.meses_real}`;
     if (hay(propio)) exacto = num(propio);
     x.explica = `${mayus(x.meses_real)}, mes a mes`;
   }
@@ -206,9 +206,9 @@ function impuestoRimpe(ingresos){      // [impuesto, explicación] sobre el ingr
 // ---------------------------------------------------------------- el cálculo completo
 function calcular(datos, hoy = new Date()){
   const d = migrar(datos), anio = Math.min(Math.max(parseInt(d.anio) || ANIO_BASE, ANIO_MIN), 2100);
-  const p = parametros(anio), fb = p.fraccion_basica, avisos = [], notas = [], ingresos = [], restas = [], llenados = [];
-  const gana = (texto, valor, explica = "") => ingresos.push({texto, valor, explica}), resta = (texto, valor, explica = "") => restas.push({texto, valor, explica});
-  const tomar = (clave, forzar) => { const x = concepto(d, clave, anio, hoy, forzar); if (x.modo === "meses" ? x.meses_real : x.faltan) llenados.push(x); return x; };
+  const p = parametros(anio), fb = p.fraccion_basica, avisos = [], notas = [], ingresos = [], restas = [], llenados = [], conceptos = {};
+  const gana = (texto, valor, explica = "", clave = "") => ingresos.push({texto, valor, explica, clave}), resta = (texto, valor, explica = "", clave = "") => restas.push({texto, valor, explica, clave});      // clave: lo que se despliega en el informe
+  const tomar = (clave, forzar) => { const x = conceptos[clave] = concepto(d, clave, anio, hoy, forzar); if (x.modo === "meses" ? x.meses_real : x.faltan) llenados.push(x); return x; };
 
   // ---- situación familiar
   const estado = ESTADOS[d.estado_civil] ? d.estado_civil : "soltero", pareja = estado === "casado" || estado === "union";
@@ -217,7 +217,7 @@ function calcular(datos, hoy = new Date()){
   const modo = ["empleado", "factura", "mixto"].includes(d.modo) ? d.modo : "empleado";
 
   // ---- empleado (relación de dependencia)
-  const e = d.empleado || {}; let netoEmpleo = 0, retEmpleo = 0;
+  const e = d.empleado || {}; let netoEmpleo = 0, retEmpleo = 0, empleo = null;
   if (modo !== "factura"){
     let sueldo, extras, utilidades, exS, exE = "Total del año", exU = "También pagan impuesto a la renta";
     if (e.periodo === "meses"){
@@ -228,10 +228,11 @@ function calcular(datos, hoy = new Date()){
       sueldo = num(e.sueldo) * meses; extras = num(e.extras); utilidades = num(e.utilidades); retEmpleo = num(e.retenido); exS = `${usd(num(e.sueldo))} al mes por ${meses} meses`;
     }
     const tasa = hay(e.iess) && !isNaN(e.iess) ? Math.min(Math.max(+e.iess, 0), 25) : 9.45, aporte = r2((sueldo + extras) * tasa / 100);
-    if (sueldo) gana("Sueldo", sueldo, exS);
-    if (extras) gana("Horas extras, comisiones y bonos", extras, exE);
-    if (utilidades) gana("Utilidades de la empresa (15 %)", utilidades, exU);
-    if (aporte) resta("Aporte personal al IESS", aporte, `El ${pct(tasa)} de su sueldo, horas extras y comisiones`);
+    empleo = {mes:num(e.sueldo), meses:hay(e.meses) ? num(e.meses, 12) : 12, sueldo:r2(sueldo), extras:r2(extras), tasa, aporte};
+    if (sueldo) gana("Sueldo", sueldo, exS, "sueldo");
+    if (extras) gana("Horas extras, comisiones y bonos", extras, exE, "extras");
+    if (utilidades) gana("Utilidades de la empresa (15 %)", utilidades, exU, "utilidades");
+    if (aporte) resta("Aporte personal al IESS", aporte, `El ${pct(tasa)} de su sueldo, horas extras y comisiones`, "iess");
     netoEmpleo = sueldo + extras + utilidades - aporte;
     if (sueldo) notas.push("El décimo tercero, el décimo cuarto y los fondos de reserva no pagan impuesto a la renta: por eso no están sumados.");
   }
@@ -247,9 +248,9 @@ function calcular(datos, hoy = new Date()){
     rimpe = regimen !== "GENERAL";
     if (rimpe){ brutoRimpe = bruto; if (bruto) notas.push("En el RIMPE el impuesto se calcula sobre lo facturado: los gastos del negocio no se restan."); }
     else {
-      if (bruto) gana("Ingresos por factura", bruto, "Sin IVA. " + i.explica);
-      if (gastos) resta("Gastos de su actividad", gastos, g.explica);
-      if (v.total) resta("Aporte propio al IESS", v.total, v.explica);
+      if (bruto) gana("Ingresos por factura", bruto, "Sin IVA. " + i.explica, "f_ingresos");
+      if (gastos) resta("Gastos de su actividad", gastos, g.explica, "f_gastos");
+      if (v.total) resta("Aporte propio al IESS", v.total, v.explica, "f_iess");
       netoFactura = bruto - gastos - v.total;
       if (netoFactura < 0){
         avisos.push(`Los gastos de la actividad pasan a los ingresos por ${usd(-netoFactura)}. Esa pérdida no se puede restar del sueldo (art. 11 de la Ley), así que aquí cuenta como cero.`);
@@ -265,10 +266,10 @@ function calcular(datos, hoy = new Date()){
     const o = (si, clave) => si ? tomar(clave) : {total:0, explica:""};
     const a = o(d.con_arriendos, "o_arriendos"), ga = o(d.con_arriendos, "o_gastos_arriendo"), i = o(d.con_intereses, "o_intereses"), x = o(d.con_otros, "o_otros"), r = tomar("o_retenido");
     const arr = a.total * parte, gArr = Math.min(ga.total * parte, arr), inte = i.total * parte, otr = x.total * parte; retOtros = r.total * parte;
-    if (arr) gana("Arriendos" + mitad, arr, dos(a.explica));
-    if (gArr) resta("Gastos del bien arrendado" + mitad, gArr, dos(ga.explica));
-    if (inte) gana("Intereses que pagan impuesto" + mitad, inte, dos(i.explica));
-    if (otr) gana("Otros ingresos que pagan impuesto" + mitad, otr, dos(x.explica));
+    if (arr) gana("Arriendos" + mitad, arr, dos(a.explica), "o_arriendos");
+    if (gArr) resta("Gastos del bien arrendado" + mitad, gArr, dos(ga.explica), "o_gastos_arriendo");
+    if (inte) gana("Intereses que pagan impuesto" + mitad, inte, dos(i.explica), "o_intereses");
+    if (otr) gana("Otros ingresos que pagan impuesto" + mitad, otr, dos(x.explica), "o_otros");
     netoOtros = arr - gArr + inte + otr;
   }
 
@@ -332,8 +333,8 @@ function calcular(datos, hoy = new Date()){
 
   // ---- resultado
   const total = r2(impGeneral + impRimpe + impDiv);
-  const pagos = [["Retenciones de su empleador", retEmpleo], ["Retenciones en sus facturas", retFactura], ["Retenciones de bancos, arriendos y otros", retOtros],
-    ["Impuesto que ya le retuvo la empresa por los dividendos", retDiv], ["Saldo a favor del año anterior", num(d.credito)]].map(([texto, v]) => ({texto, valor:r2(v)})).filter(x => x.valor);
+  const pagos = [["Retenciones de su empleador", retEmpleo, "e_retenido"], ["Retenciones en sus facturas", retFactura, "f_retenido"], ["Retenciones de bancos, arriendos y otros", retOtros, "o_retenido"],
+    ["Impuesto que ya le retuvo la empresa por los dividendos", retDiv], ["Saldo a favor del año anterior", num(d.credito)]].map(([texto, v, clave = ""]) => ({texto, valor:r2(v), clave})).filter(x => x.valor);
   const pagado = r2(suma(pagos)), saldo = r2(total - pagado), gravado = suma(ingresos);
   const totalIngresos = r2(gravado + brutoRimpe + totalDiv + (divAntes - r2(divAntes * DIVIDENDO_ANTES_PCT / 100)));
   if (filasDiv.length) notas.push("Los dividendos se informan en la declaración aunque el impuesto ya esté retenido.");
@@ -360,6 +361,7 @@ function calcular(datos, hoy = new Date()){
   const redondos = l => l.map(x => ({...x, valor:r2(x.valor)}));
   return {anio, parametros:p, modo, estado_civil:ESTADOS[estado], cargas, regimen:modo !== "empleado" ? regimen : "", regimen_texto:modo !== "empleado" ? REGIMENES[regimen] : "",
     ingresos:redondos(ingresos), total_gravado:r2(gravado), restas:redondos(restas), total_restas:r2(gravado - base), base, causado,
+    conceptos, parte, empleo, ret_antes:divAntes ? r2(num(d.ret_dividendos_antes)) : 0,
     tramo:{desde:fila.desde, fijo:fila.fijo, pct:fila.pct, excedente:r2(Math.max(base - fila.desde, 0)), variable:r2(Math.max(base - fila.desde, 0) * fila.pct / 100)},
     gastos_personales:{detalle, total:gp, canastas, tope, usado:gp, posible, especial, lleno:libre < .12, quitado}, rebaja, impuesto_general:impGeneral,
     rimpe:rimpe ? {ingresos:r2(brutoRimpe), impuesto:impRimpe, explica:textoRimpe} : null,

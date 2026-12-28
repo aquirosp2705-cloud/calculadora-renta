@@ -3,9 +3,7 @@
    (data-modo="web") todo queda en el propio aparato y no se envía a ninguna parte. */
 "use strict";
 const $ = id => document.getElementById(id), PC = document.documentElement.dataset.modo === "pc";
-const {usd, pct, r2, baja} = Calculo, {us, esc} = Informe;
-const AYUDA_GASTO = {vivienda:"Arriendo o intereses de la hipoteca, luz, agua, predio", salud:"Médicos, medicinas, seguro, veterinario", educacion:"Pensiones, útiles, cursos, libros",
-  alimentacion:"Supermercado, restaurantes, pensión alimenticia", vestimenta:"Ropa y calzado", turismo:"Hoteles y paquetes registrados"};
+const {usd, pct, r2, baja} = Calculo, {us, esc, AYUDA_GASTO} = Informe;
 const MES = Calculo.MESES.map(m => m[0].toUpperCase() + m.slice(1));
 const COLS = {e:[["sueldo", "Sueldo"], ["extras", "Extras y bonos"], ["utilidades", "Utilidades"], ["e_retenido", "Impuesto descontado"]],
   g:[["g_vivienda", "Vivienda"], ["g_salud", "Salud"], ["g_educacion", "Educación"], ["g_alimentacion", "Alimentación"], ["g_vestimenta", "Vestimenta"], ["g_turismo", "Turismo"]]};
@@ -13,6 +11,7 @@ const EN_REJILLA = /^(sueldo|extras|utilidades|e_retenido|g_)/;          // se l
 const MODOS = [["total", "Un solo total"], ["meses", "Mes a mes"], ["igual", "Igual cada mes"]];
 const SRI_RUC = "https://srienlinea.sri.gob.ec/sri-en-linea/SriRucWeb/ConsultaRuc/Consultas/consultaRuc";
 let D = Calculo.vacia(2026), R = null, ID = null, OFICIAL = {}, INI = {preparado:"CONFIPRES.EC", guardado:{}}, buscando = false, msgRuc = "", sucio = false, forzarPreg = false, alSeguir = null, ultimoPDF = null, topado = "", recortado = false;
+let GUARDADOS = [], ANTES_DE = "", abiertas = new Set(), elegir = null;        // lo guardado; de qué fecha es si se abrió cómo estaba antes; las líneas desplegadas del informe; la pregunta abierta
 
 // ---------------------------------------------------------------- dónde se guarda
 async function api(url, json){
@@ -44,7 +43,7 @@ const ALMACEN = PC ? {
 } : {
   inicio:async () => ({preparado:caja.leer("preparado", "CONFIPRES.EC"), guardado:caja.leer("tablas", {})}),
   preparado:async texto => caja.poner("preparado", texto.trim().slice(0, 120)),
-  lista:async () => caja.leer("consultas", []).sort((a, b) => b.actualizado.localeCompare(a.actualizado)),
+  lista:async () => caja.leer("consultas", []).sort((a, b) => b.actualizado.localeCompare(a.actualizado)).map(x => ({...x, anteriores:((x.datos || {}).anteriores || []).length})),
   async leer(id){ const x = caja.leer("consultas", []).find(y => y.id === id); if (!x) throw new Error("Esa consulta ya no está guardada."); return x.datos; },
   async guardar(x){
     const l = caja.leer("consultas", []), i = l.findIndex(y => y.id === x.id), id = i < 0 ? Math.max(0, ...l.map(y => y.id)) + 1 : x.id;
@@ -58,13 +57,15 @@ const ALMACEN = PC ? {
   async filas(anio, texto){ const f = Calculo.leerFilas(texto); anotarTabla("tablas", anio, f); anotarTabla("subidas", anio, {fecha:ahora(), archivo:"pegada a mano"}); }
 };
 const temporal = PC ? sessionStorage : localStorage;
-function borrador(){ try { temporal.setItem("cr_borrador", JSON.stringify({D, ID, sucio, hora:Date.now()})); } catch(e){} }
+function borrador(){ try { temporal.setItem("cr_borrador", JSON.stringify({D, ID, sucio, antes:ANTES_DE, hora:Date.now()})); } catch(e){} }
 
 // ---------------------------------------------------------------- mensajes y ventanas
 function toast(t, ms = 3600){ const x = $("toast"); const v = window.visualViewport, tapa = v ? innerHeight - v.offsetTop - v.height : 0;      // lo que tapa el teclado del teléfono
   x.style.bottom = tapa > 80 ? tapa + 16 + "px" : ""; x.textContent = t; x.classList.add("on"); clearTimeout(x._t); x._t = setTimeout(() => x.classList.remove("on"), ms); }
 function modal(html){ $("modal").innerHTML = html; $("velo").classList.add("on"); $("modal").scrollTop = 0; $("modal").focus({preventScroll:true}); }
-function cerrar(){ $("velo").classList.remove("on"); }
+function cerrar(){ $("velo").classList.remove("on"); responder(null); }
+function responder(v){ const f = elegir; elegir = null; if (f) f(v); }
+const preguntar = html => new Promise(f => { responder(null); modal(html); elegir = f; });          // espera a que se toque un botón de la ventana; al cerrarla, nada
 function menu(si){ $("acciones").classList.toggle("on", si); document.querySelector(".b-menu").setAttribute("aria-expanded", si); }
 document.addEventListener("keydown", e => { if (e.key === "Escape"){ cerrar(); menu(false); } });
 $("velo").addEventListener("mousedown", e => { if (e.target === $("velo")) cerrar(); });
@@ -201,7 +202,7 @@ function pintarForm(){
   <section class="card"><h2><i>1</i>¿Quién consulta?</h2>
     <div class="campos"><label class="c alto"><span>RUC o cédula</span><input type="text" inputmode="numeric" maxlength="13" id="ruc" data-k="contribuyente.ruc" value="${esc(D.contribuyente.ruc)}" autocomplete="off"><small>${PC ? "El nombre y el tipo de contribuyente salen solos" : "Se puede dejar en blanco"}</small></label>
       ${texto("contribuyente.nombre", "Nombre", "", "doble")}</div>
-    <div id="persona">${personaHTML()}</div></section>
+    <div id="persona">${personaHTML()}</div><div id="guardado"></div></section>
   <section class="card"><h2><i>2</i>Situación familiar</h2>
     ${opciones("estado_civil", [["soltero", "Soltero/a"], ["casado", "Casado/a"], ["union", "Unión de hecho"], ["divorciado", "Divorciado/a"], ["viudo", "Viudo/a"]])}
     ${pareja ? marca("conyuge_carga", "Su pareja depende de esta persona", "No tiene ingresos que paguen impuesto y nadie más la registra como carga") : ""}
@@ -281,14 +282,15 @@ $("form").addEventListener("paste", e => {   // columnas copiadas de Excel, desd
 $("form").addEventListener("focusin", e => { const t = e.target; if (t.dataset.m) setTimeout(() => { if (document.activeElement === t) t.setSelectionRange(0, t.value.length); }, 0); });
 $("form").addEventListener("wheel", e => { if (e.target.type === "number") e.target.blur(); }, {passive:true});
 $("anio").addEventListener("change", e => {
-  D.anio = +e.target.value; Object.values(D.conceptos).forEach(c => { if (c.solo) c.hasta = Calculo.hastaPorDefecto(D.anio); });   // el mes que nadie eligió se ajusta al año
+  D.anio = +e.target.value; sucio = true; Object.values(D.conceptos).forEach(c => { if (c.solo) c.hasta = Calculo.hastaPorDefecto(D.anio); });   // el mes que nadie eligió se ajusta al año
   pintarForm(); recalcular();
 });
 
 // ---------------------------------------------------------------- RUC: nombre y tipo
 let tRuc = 0, nRuc = 0;
 function rucCambio(v){
-  const antes = D.contribuyente.ruc_leido; D.contribuyente.ruc = v; msgRuc = "";
+  const antes = D.contribuyente.ruc_leido, x = GUARDADOS.find(y => y.id === ID); D.contribuyente.ruc = v; msgRuc = "";
+  if (x && cedula(x.ruc) && cedula(v) && cedula(x.ruc) !== cedula(v)){ ID = null; ANTES_DE = ""; }          // es otra persona: lo guardado de la anterior no se toca
   if (!PC){ const x = Calculo.leerIdentificacion(v); D.contribuyente.tipo = x.tipo; msgRuc = x.aviso; $("persona").innerHTML = personaHTML(); return recalcular(); }
   if (antes && antes.slice(0, 10) !== v.slice(0, 10)){ D.contribuyente = {ruc:v, nombre:""}; ID = null; document.querySelector('[data-k="contribuyente.nombre"]').value = ""; $("persona").innerHTML = ""; }
   clearTimeout(tRuc);
@@ -313,7 +315,7 @@ async function buscarRuc(v){
 // ---------------------------------------------------------------- resultado
 let tInf = 0;
 function recalcular(){
-  D.anio = +D.anio; R = Calculo.calcular(D); pintarLado(); pintarTope(); pintarGastos(); pintarMeses(); borrador();
+  D.anio = +D.anio; R = Calculo.calcular(D); pintarLado(); pintarGuardado(); pintarTope(); pintarGastos(); pintarMeses(); borrador();
   clearTimeout(tInf); tInf = setTimeout(pintarInforme, 250);
 }
 function pintarLado(){
@@ -329,9 +331,19 @@ function pintarLado(){
     ${R.mensual ? `<p class="peq">Para llegar tranquilo a ${esc(R.mes_declaracion)}: separar <b>${us(R.mensual)}</b> al mes.</p>` : ""}
     ${R.avisos.map(a => `<div class="aviso a">${esc(a)}</div>`).join("")}
     <div class="acc"><button class="btn pri todo" data-ac="informe">Ver informe para imprimir o enviar</button>
-      <button class="btn" data-ac="guardar">Guardar consulta</button><button class="btn" data-ac="resumen">${PC ? "Copiar para WhatsApp" : "Enviar resumen"}</button></div></div>`;
+      <button class="btn" data-ac="guardar">${ID ? "Guardar cambios" : "Guardar"}</button><button class="btn" data-ac="resumen">${PC ? "Copiar para WhatsApp" : "Enviar resumen"}</button></div></div>`;
 }
-function pintarInforme(){ clearTimeout(tInf); if (R) $("informe").innerHTML = Informe.html(Informe.bloques(R, D, INI.preparado)); }
+function pintarInforme(){
+  clearTimeout(tInf); if (!R) return;
+  const B = Informe.bloques(R, D, INI.preparado), falta = Informe.abribles(B).some(x => !abiertas.has(x));
+  $("informe").innerHTML = `<div class="despl"><span>Toque una línea con flecha para ver lo que tiene dentro. Lo que deje desplegado sale también en el PDF${PC ? " y al imprimir" : ""}.</span>
+    ${falta ? `<button class="btn chico" data-ac="desplegarTodo">Desplegar todo</button>` : ""}${abiertas.size ? `<button class="btn chico" data-ac="recogerTodo">Recoger todo</button>` : ""}</div>` + Informe.html(B, abiertas);
+}
+function desplegar(b){
+  const d = b.dataset.d; if (!abiertas.delete(d)) abiertas.add(d);
+  pintarInforme(); const x = $("informe").querySelector(`button[data-d="${d}"]`); if (x) x.focus({preventScroll:true});
+}
+function desplegarTodo(){ Informe.abribles(Informe.bloques(R, D, INI.preparado)).forEach(x => abiertas.add(x)); pintarInforme(); }
 function modoInforme(si){
   if (si && (!D.contribuyente.nombre ? pedirNombre() : faltaResponder())) return;
   if (si) pintarInforme();
@@ -350,17 +362,53 @@ async function enviarResumen(){
   try { await navigator.clipboard.writeText(t); toast(PC ? "Copiado. Péguelo en WhatsApp con Ctrl + V" : "Copiado. Péguelo en WhatsApp"); }
   catch(e){ modal(`<h2>Copie este mensaje</h2><textarea rows="14" id="mTxt">${esc(t)}</textarea><div class="pie"><button class="btn pri" data-ac="cerrar">Listo</button></div>`); $("mTxt").select(); }
 }
-async function guardarConsulta(aviso){
-  if (!D.contribuyente.nombre){ pedirNombre(); return null; }
-  try { ID = await ALMACEN.guardar({id:ID, datos:D, anio:R.anio, saldo:R.saldo}); sucio = false; borrador(); if (aviso) toast(PC ? "Consulta guardada" : "Consulta guardada en este aparato"); return ID; }
-  catch(e){ toast(e.message, 6000); return null; }
+// Se guarda por RUC y año: cada persona tiene una por año y al guardar otra vez se actualiza la misma. Si la que había era de
+// otro día, no se pierde: queda en «Cómo estaba antes». Sin RUC, la persona se reconoce por el nombre.
+const cedula = r => { r = String(r || "").replace(/\D/g, ""); return r.length >= 10 ? r.slice(0, 10) : ""; };        // la cédula y el RUC empiezan igual: es la misma persona
+const llano = t => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/\s+/g, " ").trim();
+const clienteDe = x => cedula(x.ruc) || "n:" + llano(x.nombre), paga = s => s > 0 ? "Paga " + us(s) : s < 0 ? "A favor " + us(-s) : "No paga";
+const cuando = t => { const [f, h = ""] = String(t).split(" "), [a, m, d] = f.split("-"); return `${+d} de ${Calculo.MESES[m - 1]} de ${a}${h ? ", " + h.slice(0, 5) : ""}`; };
+let guardando = null;           // un doble clic no guarda dos veces
+const guardarConsulta = aviso => guardando = guardando || guardarAhora(aviso).finally(() => guardando = null);
+async function guardarAhora(aviso){
+  const c = D.contribuyente; if (!c.nombre && !cedula(c.ruc)){ pedirNombre(); return null; }
+  try {
+    const l = GUARDADOS = await ALMACEN.lista(), abierta = l.find(x => x.id === ID), iguales = l.filter(x => +x.anio === R.anio && clienteDe(x) === clienteDe(c)); let id = null, otra = !!ANTES_DE;
+    if (iguales.some(x => x.id === ID)) id = ID;
+    else if (iguales.length){
+      const x = iguales[0], {anteriores:_, ...d} = await ALMACEN.leer(x.id), v = JSON.stringify(d) === JSON.stringify(D) ? "reemplazar" : await preguntar(`<h2>${cedula(c.ruc) ? "Este RUC" : "Esta persona"} ya tiene guardado el año ${R.anio}</h2><p><b>${esc(x.nombre || x.ruc)}</b><br><span class="muted">${esc(paga(x.saldo))}. Guardado el ${cuando(x.actualizado)}</span></p>
+        <p>Si lo reemplaza con lo que está en la pantalla, lo guardado no se pierde: queda en «Cómo estaba antes».</p>
+        <div class="pie"><button class="btn" data-ac="cerrar">Cancelar</button><button class="btn" data-ac="elegir" data-v="abrir">Abrir lo guardado</button><button class="btn pri" data-ac="elegir" data-v="reemplazar">Reemplazar</button></div>`);
+      if (v === "abrir"){ document.body.classList.remove("ver-informe"); poneDatos(await ALMACEN.leer(x.id), x.id); scrollTo(0, 0); }
+      if (v !== "reemplazar") return null;
+      id = x.id; otra = true;
+    } else if (abierta && +abierta.anio === R.anio && !(cedula(abierta.ruc) && cedula(c.ruc))) id = ID;          // se le puso el RUC, o se corrigió el nombre
+    const x = id && l.find(y => y.id === id); let anteriores = [];
+    if (x){
+      const d = await ALMACEN.leer(id); anteriores = d.anteriores || []; delete d.anteriores;
+      if ((otra || x.nombre !== c.nombre || String(x.actualizado).slice(0, 10) !== ahora().slice(0, 10)) && JSON.stringify(d) !== JSON.stringify(D)) anteriores = [{hora:x.actualizado, saldo:x.saldo, datos:d}, ...anteriores].slice(0, PC ? 24 : 6);
+    }
+    ID = await ALMACEN.guardar({id, datos:{...D, anteriores}, anio:R.anio, saldo:R.saldo}); sucio = false; ANTES_DE = ""; borrador(); await verGuardados(); pintarLado();
+    if (aviso) toast(`Guardado: ${c.ruc ? (c.ruc.length === 13 ? "RUC " : "cédula ") + c.ruc : c.nombre}, año ${R.anio}`);
+    return ID;
+  } catch(e){ toast(e.message, 6000); return null; }
+}
+async function verGuardados(){ try { GUARDADOS = await ALMACEN.lista(); } catch(e){} pintarGuardado(); }
+// debajo del RUC: si esa persona ya está guardada, para abrirla; y si lo que se ve ya está guardado
+function pintarGuardado(){
+  const e = $("guardado"), ab = GUARDADOS.find(x => x.id === ID), c = D.contribuyente; if (!e || !R) return;
+  const otras = cedula(c.ruc) ? GUARDADOS.filter(x => x.id !== ID && clienteDe(x) === clienteDe(c)).sort((a, b) => b.anio - a.anio) : [];
+  const t = !ab ? "" : ANTES_DE ? `Así estaba el ${cuando(ANTES_DE)}. Si la guarda, pasa a ser la actual.` : +ab.anio !== R.anio ? (otras.some(x => +x.anio === R.anio) ? "" : `Al guardar se crea el año ${R.anio}; el ${ab.anio} queda como está.`)
+    : sucio ? `Hay cambios sin guardar. La última vez se guardó el ${cuando(ab.actualizado)}.` : `Guardado el ${cuando(ab.actualizado)}.`;
+  e.innerHTML = (t ? `<p class="peq muted estado${sucio || ANTES_DE ? " falta" : ""}">${t}</p>` : "") + (otras.length ? `<div class="aviso i fila"><span>${ab ? "También tiene guardado" : `<b>${c.ruc.length === 13 ? "Este RUC" : "Esta cédula"} ya está guardad${c.ruc.length === 13 ? "o" : "a"}.</b> Puede abrir lo que tenía y modificarlo`}:</span>${
+    otras.slice(0, 4).map(x => `<button class="btn chico${ab ? "" : " pri"}" data-ac="abrir" data-id="${x.id}">Abrir ${x.anio}</button>`).join("")}</div>` : "");
 }
 const base64 = b => { let s = ""; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode.apply(null, b.subarray(i, i + 8192)); return btoa(s); };
 async function hacerPDF(b){
   b.disabled = true;
   try {
-    const titulo = Informe.archivo(R, D), bytes = Informe.pdf(Informe.bloques(R, D, INI.preparado), titulo);
-    if (!await guardarConsulta(false)) return;
+    const titulo = Informe.archivo(R, D), bytes = Informe.pdf(Informe.bloques(R, D, INI.preparado), titulo, abiertas);
+    if ((sucio || !ID) && !await guardarConsulta(false)) return;
     if (PC){
       ultimoPDF = {nombre:D.contribuyente.nombre, anio:R.anio}; const j = await api("/api/pdf", {...ultimoPDF, pdf:base64(bytes)});
       return modal(`<h2>El PDF está listo</h2><p>${esc(j.nombre)}</p><div class="pie"><button class="btn" data-ac="cerrar">Cerrar</button><button class="btn pri" data-ac="carpeta">Abrir la carpeta</button></div>`);
@@ -372,24 +420,43 @@ async function hacerPDF(b){
 }
 async function verCarpeta(){ cerrar(); try { await api("/api/carpeta", ultimoPDF); } catch(e){ toast(e.message, 6000); } }
 async function abrirGuardadas(){
-  let l; try { l = await ALMACEN.lista(); } catch(e){ return toast(e.message, 6000); }
-  modal(`<h2>Consultas guardadas</h2>${l.map(x => `<div class="item"><div><b>${esc(x.nombre)}</b><div class="peq muted">${[x.ruc, "Año " + x.anio, x.saldo > 0 ? "Paga " + us(x.saldo) : x.saldo < 0 ? "A favor " + us(-x.saldo) : "No paga", String(x.actualizado).slice(0, 16)].filter(Boolean).map(esc).join(" · ")}</div></div>
-    <div class="bs"><button class="btn chico" data-ac="borrar" data-id="${x.id}">Borrar</button><button class="btn chico pri" data-ac="abrir" data-id="${x.id}">Abrir</button></div></div>`).join("") || `<p class="muted">Todavía no hay consultas guardadas.</p>`}
+  try { GUARDADOS = await ALMACEN.lista(); } catch(e){ return toast(e.message, 6000); }
+  modal(`<h2>Clientes guardados</h2>${GUARDADOS.length ? `<input type="text" id="buscaC" placeholder="Buscar por RUC o nombre" aria-label="Buscar por RUC o nombre" autocomplete="off" spellcheck="false">` : ""}<div id="listaC"></div>
     ${PC ? "" : `<p class="peq muted">Están solo en este aparato. No se comparten con los demás.</p>`}<div class="pie"><button class="btn" data-ac="cerrar">Cerrar</button></div>`);
+  pintarLista();
 }
-function poneDatos(d, id, cambiada){ D = {...Calculo.vacia(Calculo.anioBase()), ...Calculo.migrar(d)}; ID = id; msgRuc = topado = ""; nRuc++; buscando = false; sucio = !!cambiada; todo(); }
+function pintarLista(){          // cada cliente con sus años
+  const q = llano($("buscaC") ? $("buscaC").value : ""), G = new Map();
+  GUARDADOS.filter(x => !q || llano(x.nombre).includes(q) || String(x.ruc).includes(q)).forEach(x => { const k = clienteDe(x); if (!G.has(k)) G.set(k, []); G.get(k).push(x); });
+  $("listaC").innerHTML = [...G.values()].map(l => `<div class="cli"><b>${esc(l[0].nombre || "Sin nombre")}</b> <span class="peq muted">${l[0].ruc ? (l[0].ruc.length === 13 ? "RUC " : "Cédula ") + esc(l[0].ruc) : "Sin RUC"}</span>${l.sort((a, b) => b.anio - a.anio).map(x => `
+    <div class="item"><div>Año ${x.anio}: <b>${esc(paga(x.saldo))}</b><div class="peq muted">Guardado el ${cuando(x.actualizado)}</div></div><div class="bs">${x.anteriores ? `<button class="btn chico" data-ac="antes" data-id="${x.id}">Cómo estaba antes</button>` : ""}
+      <button class="btn chico" data-ac="borrar" data-id="${x.id}">Borrar</button><button class="btn chico pri" data-ac="abrir" data-id="${x.id}">Abrir</button></div></div>`).join("")}</div>`).join("")
+    || `<p class="muted">${GUARDADOS.length ? "No hay clientes con ese RUC o nombre." : "Todavía no hay clientes guardados."}</p>`;
+}
+$("modal").addEventListener("input", e => { if (e.target.id === "buscaC") pintarLista(); });
+async function verAntes(b){
+  try {
+    const id = +b.dataset.id, d = await ALMACEN.leer(id), x = GUARDADOS.find(y => y.id === id);
+    modal(`<h2>Cómo estaba antes</h2><p><b>${esc(x.nombre || x.ruc)}</b>, año ${x.anio}<br>Ahora: ${esc(paga(x.saldo))}</p>${(d.anteriores || []).map((v, i) => `<div class="item"><div><b>${esc(paga(v.saldo))}</b><div class="peq muted">Guardado el ${cuando(v.hora)}</div></div>
+      <button class="btn chico pri" data-ac="abrirAntes" data-id="${id}" data-i="${i}">Abrir</button></div>`).join("")}<div class="pie"><button class="btn" data-ac="guardadas">Volver</button></div>`);
+  } catch(e){ toast(e.message, 6000); }
+}
+const abrirAntes = b => cuidar(async () => { try { const id = +b.dataset.id, v = (await ALMACEN.leer(id)).anteriores[+b.dataset.i]; poneDatos(v.datos, id, false, v.hora); cerrar(); scrollTo(0, 0); } catch(e){ toast(e.message, 6000); } });
+function poneDatos(d, id, cambiada, antes = ""){ D = {...Calculo.vacia(Calculo.anioBase()), ...Calculo.migrar(d)}; delete D.anteriores; ANTES_DE = antes; abiertas = new Set(); ID = id; msgRuc = topado = ""; nRuc++; buscando = false; sucio = !!cambiada; todo(); }
 const abrir = b => cuidar(async () => { try { poneDatos(await ALMACEN.leer(+b.dataset.id), +b.dataset.id); cerrar(); scrollTo(0, 0); } catch(e){ toast(e.message, 6000); } });
 async function borrarC(b){
   if (!b.dataset.si){ b.dataset.si = 1; b.textContent = "¿Seguro? Borrar"; return; }
-  try { await ALMACEN.borrar(+b.dataset.id); if (ID === +b.dataset.id) ID = null; abrirGuardadas(); } catch(e){ toast(e.message, 6000); }
+  try { await ALMACEN.borrar(+b.dataset.id); if (ID === +b.dataset.id){ ID = null; ANTES_DE = ""; sucio = true; } await verGuardados(); pintarLado(); const q = $("buscaC") ? $("buscaC").value : ""; await abrirGuardadas(); if (q && $("buscaC")){ $("buscaC").value = q; pintarLista(); } } catch(e){ toast(e.message, 6000); }
 }
 
 // ---------------------------------------------------------------- no perder lo que no está guardado
-const hayAlgo = () => sucio && !!(D.contribuyente.nombre || (R && R.total_ingresos));
+// con solo el RUC y el nombre no hay nada que perder
+const soloQuien = () => { const x = d => JSON.stringify({...d, contribuyente:0, factura:0, anio:0}); return x(D) === x(Calculo.vacia(0)); };
+const hayAlgo = () => sucio && !soloQuien() && !!(D.contribuyente.nombre || (R && R.total_ingresos));
 function cuidar(seguir){
   if (!hayAlgo()) return seguir();
   alSeguir = seguir;
-  modal(`<h2>Esta consulta no está guardada</h2><p>Si sigue sin guardar, se pierde lo que llenó.</p><div class="pie"><button class="btn" data-ac="cerrar">Cancelar</button>
+  modal(`<h2>${ID ? "Hay cambios que no están guardados" : "Esta consulta no está guardada"}</h2><p>Si sigue sin guardar, se pierde lo que llenó.</p><div class="pie"><button class="btn" data-ac="cerrar">Cancelar</button>
     <button class="btn" data-ac="sinGuardar">Seguir sin guardar</button><button class="btn pri" data-ac="guardarYSeguir">Guardar y seguir</button></div>`);
 }
 addEventListener("beforeunload", e => { if (PC && hayAlgo()) e.preventDefault(); });
@@ -438,23 +505,23 @@ function pintarAvisos(){
   $("avisos").innerHTML = (p ? `<div class="aviso a fila"><span>Quedó una consulta sin guardar del ${f.getDate()} de ${Calculo.MESES[f.getMonth()]} a las ${dos(f.getHours())}:${dos(f.getMinutes())}.</span><button class="btn chico" data-ac="descartar">Descartar</button><button class="btn chico pri" data-ac="continuar">Continuar</button></div>` : "")
     + (ES_IOS && !INSTALADA && !caja.leer("sin_aviso", false) ? `<div class="aviso i fila"><span>Para tenerla como aplicación, toque <b>Compartir</b> y elija <b>Agregar a inicio</b>. Hágalo antes de guardar consultas: la aplicación empieza vacía.</span><button class="btn chico" data-ac="entendido">Entendido</button></div>` : "");
 }
-const ACCIONES = {menu:() => menu(!$("acciones").classList.contains("on")), tablas:abrirTablas, ejemplo, guardadas:abrirGuardadas, nueva, volver:() => modoInforme(false), informe:() => modoInforme(true), resumen:enviarResumen, pdf:hacerPDF,
+const ACCIONES = {menu:() => menu(!$("acciones").classList.contains("on")), tablas:abrirTablas, ejemplo, guardadas:abrirGuardadas, antes:verAntes, abrirAntes, elegir:b => { const v = b.dataset.v, f = elegir; elegir = null; cerrar(); if (f) f(v); }, desplegar, desplegarTodo, recogerTodo:() => { abiertas.clear(); pintarInforme(); }, nueva, volver:() => modoInforme(false), informe:() => modoInforme(true), resumen:enviarResumen, pdf:hacerPDF,
   imprimir:() => print(), guardar:() => guardarConsulta(true), cerrar, carpeta:verCarpeta, abrir, borrar:borrarC, sinGuardar:() => { cerrar(); sucio = false; alSeguir(); }, guardarYSeguir:async () => { cerrar(); if (await guardarConsulta(false)) alSeguir(); },
   otraDiv:() => { D.dividendos.push({}); pintarForm(); recalcular(); }, quitarDiv:b => { sucio = true; D.dividendos.splice(+b.dataset.i, 1); pintarForm(); recalcular(); }, buscarSRI, valor:guardarValor, guardarReglas, subirTabla,
   entendido:() => { try { caja.poner("sin_aviso", true); } catch(e){} pintarAvisos(); }, descartar:() => { caja.quitar("pendiente"); pintarAvisos(); },
-  continuar:() => cuidar(() => { const p = caja.leer("pendiente", null); caja.quitar("pendiente"); if (p) poneDatos(p.D, p.ID, true); pintarAvisos(); })};
+  continuar:() => cuidar(() => { const p = caja.leer("pendiente", null); caja.quitar("pendiente"); if (p) poneDatos(p.D, p.ID, true, p.antes); pintarAvisos(); })};
 function todo(){ $("anio").innerHTML = Calculo.anios().map(a => `<option ${a === +D.anio ? "selected" : ""}>${a}</option>`).join(""); pintarForm(); recalcular(); }
 (async () => {
   try {
     const r = await fetch("tablas.json", {cache:"no-cache"}).catch(() => null); if (!r || !r.ok) throw new Error("No se pudieron abrir las tablas. Revise el internet y vuelva a abrir la calculadora.");
     OFICIAL = await r.json(); INI = {...INI, ...(await ALMACEN.inicio())}; Calculo.usarTablas(OFICIAL, INI.guardado);
     let b = null; try { b = JSON.parse(temporal.getItem("cr_borrador") || "null"); } catch(e){}
-    if (b && b.D && (PC || Date.now() - b.hora < 18e5)) poneDatos(b.D, b.ID, b.sucio);
+    if (b && b.D && (PC || Date.now() - b.hora < 18e5)) poneDatos(b.D, b.ID, b.sucio, b.antes);
     else {                                 // después de media hora empieza en blanco, para no mostrar a otra persona lo que quedó
       if (b && b.D && b.sucio && (b.D.contribuyente || {}).nombre) try { caja.poner("pendiente", b); } catch(e){}
       poneDatos(Calculo.vacia(Calculo.anioBase()), null);
     }
-    pintarAvisos(); document.documentElement.dataset.listo = "1";
+    pintarAvisos(); await verGuardados(); document.documentElement.dataset.listo = "1";
     if (PC){ setInterval(() => fetch("/api/vivo", {method:"POST"}).catch(() => {}), 20000); addEventListener("pagehide", () => navigator.sendBeacon("/api/adios")); }
     else if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
   } catch(e){ $("form").innerHTML = `<div class="aviso r">${esc(e.message)}</div>`; }
